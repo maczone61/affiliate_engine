@@ -44,7 +44,7 @@ def create_promo_graphic(product: Dict, hook: str, filename: str) -> str:
     return filepath
 
 def generate_platform_campaigns(product: Dict, day_offset: int = 1) -> list[Dict]:
-    """Uses Gemini 2.5 Flash to write platform-native, compliant affiliate posts."""
+    """Uses gemini-3.5-flash-lite to write platform-native, compliant affiliate posts."""
     client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
     
     # Route products to the highest-converting platforms for their category
@@ -73,7 +73,7 @@ def generate_platform_campaigns(product: Dict, day_offset: int = 1) -> list[Dict
         """
         
         response = client.models.generate_content(
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
