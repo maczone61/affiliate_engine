@@ -15,24 +15,65 @@ from publisher import publish_to_social
 load_dotenv()
 scheduler = AsyncIOScheduler()
 
+
+def is_valid_campaign(camp: dict) -> bool:
+    product_name = (camp.get("product_name") or "").strip()
+    post_body = (camp.get("post_body") or "").strip()
+    first_comment = (camp.get("first_comment") or "").strip()
+    has_link = "http://" in first_comment or "https://" in first_comment or "http://" in post_body or "https://" in post_body
+    return bool(product_name and post_body and has_link)
+
+
+async def publish_pending_automatically():
+    if os.getenv("AUTO_PUBLISH", "false").lower() != "true":
+        return
+
+    max_per_run = int(os.getenv("MAX_AUTO_PUBLISH_PER_RUN", "2"))
+    pending = get_campaigns("PENDING")
+    published_count = 0
+
+    for item in pending:
+        if published_count >= max_per_run:
+            break
+        if not is_valid_campaign(item):
+            print(f"[SKIPPED INVALID DRAFT] ID {item.get('id')} missing copy or link.")
+            continue
+
+        update_campaign_status(item["id"], "APPROVED", item["post_body"])
+        ok = await publish_to_social(item)
+        if ok:
+            update_campaign_status(item["id"], "PUBLISHED")
+            published_count += 1
+
+    print(f"Auto-publish finished. Published {published_count} campaigns.")
+
+
 async def run_discovery_and_generation_pipeline():
-    """Automated weekly/monthly job: finds products -> drafts compliant posts."""
+    """Automated job: finds products -> drafts compliant posts -> optionally auto-publishes."""
     print("Running scheduled affiliate discovery pipeline...")
     new_product_ids = await discover_new_opportunities()
-    
+
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     c = conn.cursor()
-    
+
+    saved_count = 0
     for idx, pid in enumerate(new_product_ids):
         c.execute("SELECT * FROM products WHERE id = ?", (pid,))
-        product = dict(c.fetchone())
+        row = c.fetchone()
+        if not row:
+            continue
+        product = dict(row)
         campaigns = generate_platform_campaigns(product, day_offset=(idx * 2) + 1)
         for camp in campaigns:
-            save_campaign(camp)
-            
+            if is_valid_campaign(camp):
+                save_campaign(camp)
+                saved_count += 1
+
     conn.close()
-    print(f"Pipeline finished. Generated drafts for {len(new_product_ids)} new products.")
+    print(f"Pipeline finished. Saved {saved_count} verified drafts from {len(new_product_ids)} new products.")
+    await publish_pending_automatically()
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -43,15 +84,17 @@ async def lifespan(app: FastAPI):
     yield
     scheduler.shutdown()
 
+
 app = FastAPI(title="Affiliate Auto-Marketer", lifespan=lifespan)
 os.makedirs("static", exist_ok=True)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
+
 @app.get("/", response_class=HTMLResponse)
 async def dashboard():
     pending = get_campaigns("PENDING")
-    approved = get_campaigns("APPROVED")
-    
+    published = get_campaigns("PUBLISHED")
+
     cards_html = ""
     for item in pending:
         cards_html += f"""
@@ -93,7 +136,7 @@ async def dashboard():
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px;">
             <div>
                 <h2 style="margin:0;">Affiliate Growth Engine</h2>
-                <p style="margin:4px 0 0; color:#94a3b8; font-size:14px;">Pending Review: {len(pending)} | Published: {len(approved)}</p>
+                <p style="margin:4px 0 0; color:#94a3b8; font-size:14px;">Pending Review: {len(pending)} | Published: {len(published)}</p>
             </div>
             <form action="/run-now" method="post">
                 <button type="submit" style="background:#6366f1; color:white; border:none; padding:10px 14px; border-radius:8px; font-weight:bold; cursor:pointer;">
@@ -106,24 +149,26 @@ async def dashboard():
     </html>
     """
 
+
 @app.post("/run-now")
 async def trigger_scan():
     await run_discovery_and_generation_pipeline()
     return RedirectResponse(url="/", status_code=303)
 
+
 @app.post("/approve/{campaign_id}")
 async def approve_and_publish(campaign_id: int, post_body: str = Form(...)):
     update_campaign_status(campaign_id, "APPROVED", post_body)
-    
-    # Fetch updated campaign to publish immediately
+
     approved_list = get_campaigns("APPROVED")
     target = next((c for c in approved_list if c["id"] == campaign_id), None)
     if target:
         success = await publish_to_social(target)
         if success:
             update_campaign_status(campaign_id, "PUBLISHED")
-            
+
     return RedirectResponse(url="/", status_code=303)
+
 
 @app.post("/reject/{campaign_id}")
 async def reject_campaign(campaign_id: int):
