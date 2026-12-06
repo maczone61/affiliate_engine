@@ -7,7 +7,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
-from database import init_db, save_campaign, get_campaigns, update_campaign_status, DB_PATH
+from database import init_db, save_product, save_campaign, get_campaigns, update_campaign_status, DB_PATH
+
 from fetcher import discover_new_opportunities
 from generator import generate_platform_campaigns
 from publisher import publish_to_social
