@@ -156,6 +156,31 @@ async def trigger_scan():
     await run_discovery_and_generation_pipeline()
     return RedirectResponse(url="/", status_code=303)
 
+@app.get("/test-fb")
+async def create_test_facebook_draft():
+    from datetime import datetime
+    pid = save_product({
+        "external_id": f"test_fb_{int(datetime.utcnow().timestamp())}",
+        "category": "physical",
+        "name": "Facebook Page Connection Test",
+        "description": "Test item to verify direct Facebook Page publishing.",
+        "price": "$29.00",
+        "commission_info": "Test Commission",
+        "affiliate_url": "https://example.com/test-offer",
+        "image_url": "",
+        "score": 9.5,
+    })
+    if pid:
+        save_campaign({
+            "product_id": pid,
+            "platform": "facebook",
+            "hook": "Quick test post",
+            "post_body": "Testing automated Facebook Page publishing from my app.",
+            "first_comment": "Affiliate disclosure: https://example.com/test-offer",
+            "media_path": "static/test.png",
+            "scheduled_for": datetime.utcnow().isoformat(),
+        })
+    return RedirectResponse(url="/", status_code=303)
 
 @app.post("/approve/{campaign_id}")
 async def approve_and_publish(campaign_id: int, post_body: str = Form(...)):
