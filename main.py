@@ -5,7 +5,7 @@ from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-import google.generativeai as genai
+from google import genai
 
 from publisher import publish_post
 
@@ -20,8 +20,7 @@ NICHE_TOPIC = os.getenv(
     "trending budget tech gadgets and home essentials under $50"
 )
 
-if GEMINI_API_KEY:
-    genai.configure(api_key=GEMINI_API_KEY)
+client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
 
 def get_db():
@@ -69,7 +68,7 @@ def generate_deal_with_gemini() -> dict:
         "image_url": "",
     }
 
-    if not GEMINI_API_KEY:
+    if not client:
         return fallback
 
     prompt = (
@@ -79,8 +78,10 @@ def generate_deal_with_gemini() -> dict:
     )
 
     try:
-        model = genai.GenerativeModel("gemini-2.5-flash")
-        response = model.generate_content(prompt)
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=prompt,
+        )
         text = (response.text or "").strip()
         if not text:
             return fallback
