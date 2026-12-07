@@ -78,7 +78,7 @@ def generate_deal_with_gemini() -> dict:
 
     try:
         response = client.models.generate_content(
-            model= "gemini-3.5-flash-lite",
+            model="gemini-3.5-flash-lite",
             contents=prompt,
         )
         text = (response.text or "").strip()
@@ -152,6 +152,51 @@ async def execute_publish(post_id: int) -> dict:
 @app.get("/health")
 def health():
     return {"status": "ok", "time": datetime.utcnow().isoformat()}
+
+
+@app.get("/privacy", response_class=HTMLResponse)
+def privacy_policy():
+    return """
+    <html>
+    <head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Privacy Policy - Best Deal</title></head>
+    <body style="font-family:sans-serif;max-width:680px;margin:24px auto;padding:0 16px;line-height:1.6;">
+        <h2>Privacy Policy for Best Deal</h2>
+        <p>Best Deal publishes curated product deals and affiliate recommendations to our managed social media pages. We do not sell, rent, or share personal user data with third parties.</p>
+        <p>Any access tokens or page identifiers used by this application are strictly used to publish authorized page posts and are stored securely as encrypted environment variables.</p>
+    </body>
+    </html>
+    """
+
+
+@app.get("/terms", response_class=HTMLResponse)
+def terms_of_service():
+    return """
+    <html>
+    <head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Terms of Service - Best Deal</title></head>
+    <body style="font-family:sans-serif;max-width:680px;margin:24px auto;padding:0 16px;line-height:1.6;">
+        <h2>Terms of Service for Best Deal</h2>
+        <p>Best Deal shares informational product highlights and affiliate links. Some links may earn a small commission at no extra cost to buyers. Product prices and availability are subject to change on merchant websites.</p>
+    </body>
+    </html>
+    """
+
+
+@app.get("/data-deletion", response_class=HTMLResponse)
+def data_deletion():
+    return """
+    <html>
+    <head><meta name="viewport" content="width=device-width, initial-scale=1"><title>User Data Deletion - Best Deal</title></head>
+    <body style="font-family:sans-serif;max-width:680px;margin:24px auto;padding:0 16px;line-height:1.6;">
+        <h2>User Data Deletion Instructions - Best Deal</h2>
+        <p>Best Deal does not store personal profile data from visitors. If you have interacted with our app and would like any associated records removed, please follow these steps:</p>
+        <ol>
+            <li>Open your Facebook Settings &amp; Privacy &gt; Settings &gt; Apps and Websites.</li>
+            <li>Locate <strong>Best Deal</strong> and select <strong>Remove</strong>.</li>
+            <li>To request manual confirmation of deletion, contact us using the support email listed in our app details, and any associated records will be deleted within 48 hours.</li>
+        </ol>
+    </body>
+    </html>
+    """
 
 
 @app.get("/cron/auto-publish")
