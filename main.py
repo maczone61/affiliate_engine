@@ -1,202 +1,249 @@
 import os
 import sqlite3
-from contextlib import asynccontextmanager
-from dotenv import load_dotenv
-from fastapi import FastAPI, Form
+from datetime import datetime
+from typing import Optional
+
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.staticfiles import StaticFiles
-from apscheduler.schedulers.asyncio import AsyncIOScheduler
+import google.generativeai as genai
 
-from database import init_db, save_product, save_campaign, get_campaigns, update_campaign_status, DB_PATH
+from publisher import publish_post
 
-from fetcher import discover_new_opportunities
-from generator import generate_platform_campaigns
-from publisher import publish_to_social
+app = FastAPI(title="Affiliate Engine")
 
-load_dotenv()
-scheduler = AsyncIOScheduler()
+DB_PATH = os.getenv("DB_PATH", "affiliate_engine.db")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+CRON_SECRET = os.getenv("CRON_SECRET", "changeme123")
+AFFILIATE_TAG = os.getenv("AFFILIATE_TAG", "bestdeal-20")
+NICHE_TOPIC = os.getenv(
+    "NICHE_TOPIC",
+    "trending budget tech gadgets and home essentials under $50"
+)
 
-
-def is_valid_campaign(camp: dict) -> bool:
-    product_name = (camp.get("product_name") or "").strip()
-    post_body = (camp.get("post_body") or "").strip()
-    first_comment = (camp.get("first_comment") or "").strip()
-    has_link = "http://" in first_comment or "https://" in first_comment or "http://" in post_body or "https://" in post_body
-    return bool(product_name and post_body and has_link)
+if GEMINI_API_KEY:
+    genai.configure(api_key=GEMINI_API_KEY)
 
 
-async def publish_pending_automatically():
-    if os.getenv("AUTO_PUBLISH", "false").lower() != "true":
-        return
-
-    max_per_run = int(os.getenv("MAX_AUTO_PUBLISH_PER_RUN", "2"))
-    pending = get_campaigns("PENDING")
-    published_count = 0
-
-    for item in pending:
-        if published_count >= max_per_run:
-            break
-        if not is_valid_campaign(item):
-            print(f"[SKIPPED INVALID DRAFT] ID {item.get('id')} missing copy or link.")
-            continue
-
-        update_campaign_status(item["id"], "APPROVED", item["post_body"])
-        ok = await publish_to_social(item)
-        if ok:
-            update_campaign_status(item["id"], "PUBLISHED")
-            published_count += 1
-
-    print(f"Auto-publish finished. Published {published_count} campaigns.")
-
-
-async def run_discovery_and_generation_pipeline():
-    """Automated job: finds products -> drafts compliant posts -> optionally auto-publishes."""
-    print("Running scheduled affiliate discovery pipeline...")
-    new_product_ids = await discover_new_opportunities()
-
+def get_db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
-    c = conn.cursor()
+    return conn
 
-    saved_count = 0
-    for idx, pid in enumerate(new_product_ids):
-        c.execute("SELECT * FROM products WHERE id = ?", (pid,))
-        row = c.fetchone()
-        if not row:
-            continue
-        product = dict(row)
-        campaigns = generate_platform_campaigns(product, day_offset=(idx * 2) + 1)
-        for camp in campaigns:
-            if is_valid_campaign(camp):
-                save_campaign(camp)
-                saved_count += 1
 
+def init_db():
+    conn = get_db()
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS posts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            content TEXT NOT NULL,
+            affiliate_url TEXT NOT NULL,
+            image_url TEXT DEFAULT '',
+            status TEXT DEFAULT 'PENDING',
+            publish_result TEXT DEFAULT '',
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.commit()
     conn.close()
-    print(f"Pipeline finished. Saved {saved_count} verified drafts from {len(new_product_ids)} new products.")
-    await publish_pending_automatically()
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
+@app.on_event("startup")
+def startup_event():
     init_db()
-    interval_days = int(os.getenv("FETCH_INTERVAL_DAYS", 7))
-    scheduler.add_job(run_discovery_and_generation_pipeline, "interval", days=interval_days)
-    scheduler.start()
-    yield
-    scheduler.shutdown()
 
 
-app = FastAPI(title="Affiliate Auto-Marketer", lifespan=lifespan)
-os.makedirs("static", exist_ok=True)
-app.mount("/static", StaticFiles(directory="static"), name="static")
+def generate_deal_with_gemini() -> dict:
+    """Generates a ready-to-publish Facebook deal post using Gemini."""
+    fallback = {
+        "title": "Top Daily Tech & Home Value Pick",
+        "content": (
+            "Looking for a smart everyday upgrade without overspending? "
+            "Check out today's top-rated value pick that saves time and money.\n\n"
+            f"Grab the deal here: https://www.amazon.com/s?k=best+tech+deals&tag={AFFILIATE_TAG}\n\n"
+            "#BestDeals #SmartShopping #DailyFinds #TechDeals"
+        ),
+        "affiliate_url": f"https://www.amazon.com/s?k=best+tech+deals&tag={AFFILIATE_TAG}",
+        "image_url": "",
+    }
+
+    if not GEMINI_API_KEY:
+        return fallback
+
+    prompt = (
+        f"Write an engaging, high-converting Facebook Page post about a specific, popular product category in: {NICHE_TOPIC}. "
+        "Keep it under 120 words, include 2-3 clear bullet benefits, a strong call to action, and 3-4 hashtags. "
+        "Do not use markdown bolding (**). Include this exact link placeholder on its own line: {{LINK}}"
+    )
+
+    try:
+        model = genai.GenerativeModel("gemini-2.5-flash")
+        response = model.generate_content(prompt)
+        text = (response.text or "").strip()
+        if not text:
+            return fallback
+
+        search_query = NICHE_TOPIC.replace(" ", "+")
+        link = f"https://www.amazon.com/s?k={search_query}&tag={AFFILIATE_TAG}"
+        final_text = text.replace("{{LINK}}", link) if "{{LINK}}" in text else f"{text}\n\nCheck price here: {link}"
+
+        first_line = final_text.splitlines()[0][:60]
+        return {
+            "title": first_line or "Automated Deal Post",
+            "content": final_text,
+            "affiliate_url": link,
+            "image_url": "",
+        }
+    except Exception as e:
+        fallback["content"] += f"\n(Fallback used: {e})"
+        return fallback
+
+
+def save_post(deal: dict, status: str = "PENDING") -> int:
+    conn = get_db()
+    cur = conn.execute(
+        """
+        INSERT INTO posts (title, content, affiliate_url, image_url, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            deal["title"],
+            deal["content"],
+            deal["affiliate_url"],
+            deal.get("image_url", ""),
+            status,
+            datetime.utcnow().isoformat(),
+        ),
+    )
+    post_id = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return post_id
+
+
+def execute_publish(post_id: int) -> dict:
+    conn = get_db()
+    row = conn.execute("SELECT * FROM posts WHERE id = ?", (post_id,)).fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Post not found")
+
+    result = publish_post(
+        message=row["content"],
+        link=row["affiliate_url"],
+        image_url=row["image_url"] or None,
+    )
+
+    new_status = "PUBLISHED" if result.get("success") else "FAILED"
+    conn.execute(
+        "UPDATE posts SET status = ?, publish_result = ? WHERE id = ?",
+        (new_status, str(result), post_id),
+    )
+    conn.commit()
+    conn.close()
+    return {"post_id": post_id, "status": new_status, "result": result}
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "time": datetime.utcnow().isoformat()}
+
+
+@app.get("/cron/auto-publish")
+def cron_auto_publish(key: str = ""):
+    """Called automatically by cron-job.org to generate and publish a deal."""
+    if not CRON_SECRET or key != CRON_SECRET:
+        raise HTTPException(status_code=403, detail="Invalid cron key")
+
+    deal = generate_deal_with_gemini()
+    post_id = save_post(deal, status="APPROVED")
+    outcome = execute_publish(post_id)
+    return outcome
+
+
+@app.get("/test-fb")
+def test_fb():
+    """Creates a sample test post in PENDING status for quick dashboard testing."""
+    deal = {
+        "title": "Test Deal Post",
+        "content": (
+            "Test deal post from Affiliate Engine!\n\n"
+            f"Check out today's top finds: https://www.amazon.com/?tag={AFFILIATE_TAG}\n\n"
+            "#Deals #SmartFinds"
+        ),
+        "affiliate_url": f"https://www.amazon.com/?tag={AFFILIATE_TAG}",
+        "image_url": "",
+    }
+    save_post(deal, status="PENDING")
+    return RedirectResponse(url="/", status_code=303)
+
+
+@app.post("/generate")
+def manual_generate():
+    deal = generate_deal_with_gemini()
+    save_post(deal, status="PENDING")
+    return RedirectResponse(url="/", status_code=303)
+
+
+@app.post("/approve/{post_id}")
+def approve_post(post_id: int):
+    execute_publish(post_id)
+    return RedirectResponse(url="/", status_code=303)
+
+
+@app.post("/reject/{post_id}")
+def reject_post(post_id: int):
+    conn = get_db()
+    conn.execute("UPDATE posts SET status = 'REJECTED' WHERE id = ?", (post_id,))
+    conn.commit()
+    conn.close()
+    return RedirectResponse(url="/", status_code=303)
 
 
 @app.get("/", response_class=HTMLResponse)
-async def dashboard():
-    pending = get_campaigns("PENDING")
-    published = get_campaigns("PUBLISHED")
+def dashboard():
+    conn = get_db()
+    rows = conn.execute("SELECT * FROM posts ORDER BY id DESC LIMIT 20").fetchall()
+    conn.close()
 
     cards_html = ""
-    for item in pending:
+    for r in rows:
         cards_html += f"""
-        <div style="background:#1e293b; border-radius:12px; padding:16px; margin-bottom:16px; border:1px solid #334155;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                <span style="background:#38bdf8; color:#0f172a; padding:4px 10px; border-radius:6px; font-weight:bold; font-size:12px;">
-                    {item['platform'].upper()} • {item['category'].upper()}
-                </span>
-                <span style="color:#4ade80; font-size:13px;">{item['commission_info']}</span>
+        <div style="border:1px solid #ddd;border-radius:10px;padding:14px;margin-bottom:14px;background:#fff;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+                <strong>#{r['id']} — {r['title']}</strong>
+                <span style="padding:3px 8px;border-radius:6px;background:#eef;font-size:12px;">{r['status']}</span>
             </div>
-            <h3 style="margin:6px 0; color:#f8fafc;">{item['product_name']}</h3>
-            <img src="/{item['media_path']}" style="width:100%; max-width:320px; border-radius:8px; margin:10px 0;" />
-            <form action="/approve/{item['id']}" method="post">
-                <label style="font-size:12px; color:#94a3b8;">Post Copy (Editable):</label>
-                <textarea name="post_body" rows="5" style="width:100%; background:#0f172a; color:#f1f5f9; border:1px solid #475569; border-radius:8px; padding:10px; margin:6px 0;">{item['post_body']}</textarea>
-                <div style="background:#0f172a; padding:8px; border-radius:6px; font-size:12px; color:#cbd5e1; margin-bottom:12px;">
-                    <strong>First Comment (Link + Disclosure):</strong><br>{item['first_comment']}
-                </div>
-                <div style="display:flex; gap:10px;">
-                    <button type="submit" style="flex:1; background:#22c55e; color:#052e16; font-weight:bold; border:none; padding:12px; border-radius:8px; cursor:pointer;">
-                        Approve & Publish
-                    </button>
-                    <button type="submit" formaction="/reject/{item['id']}" style="background:#ef4444; color:white; border:none; padding:12px 16px; border-radius:8px; cursor:pointer;">
-                        Reject
-                    </button>
-                </div>
-            </form>
+            <pre style="white-space:pre-wrap;font-family:sans-serif;margin:10px 0;">{r['content']}</pre>
+            <div style="font-size:12px;color:#555;margin-bottom:8px;">Result: {r['publish_result']}</div>
+            <div style="display:flex;gap:8px;">
+                <form method="post" action="/approve/{r['id']}">
+                    <button type="submit" style="background:#16a34a;color:#fff;border:none;padding:8px 12px;border-radius:6px;">Approve & Publish</button>
+                </form>
+                <form method="post" action="/reject/{r['id']}">
+                    <button type="submit" style="background:#dc2626;color:#fff;border:none;padding:8px 12px;border-radius:6px;">Reject</button>
+                </form>
+            </div>
         </div>
         """
 
     return f"""
-    <!DOCTYPE html>
     <html>
     <head>
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>Affiliate Growth Engine</title>
+        <title>Affiliate Engine</title>
     </head>
-    <body style="font-family:system-ui,sans-serif; background:#0f172a; color:#f8fafc; max-width:680px; margin:0 auto; padding:16px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px;">
-            <div>
-                <h2 style="margin:0;">Affiliate Growth Engine</h2>
-                <p style="margin:4px 0 0; color:#94a3b8; font-size:14px;">Pending Review: {len(pending)} | Published: {len(published)}</p>
-            </div>
-            <form action="/run-now" method="post">
-                <button type="submit" style="background:#6366f1; color:white; border:none; padding:10px 14px; border-radius:8px; font-weight:bold; cursor:pointer;">
-                    Scan New Deals Now
-                </button>
+    <body style="font-family:sans-serif;max-width:680px;margin:20px auto;padding:0 12px;background:#f6f7f9;">
+        <h2>Affiliate Engine</h2>
+        <div style="display:flex;gap:10px;margin-bottom:16px;">
+            <form method="post" action="/generate">
+                <button type="submit" style="background:#2563eb;color:#fff;border:none;padding:10px 14px;border-radius:8px;">+ Generate Deal</button>
             </form>
+            <a href="/test-fb" style="background:#4b5563;color:#fff;text-decoration:none;padding:10px 14px;border-radius:8px;">+ Test Card</a>
         </div>
-        {cards_html if cards_html else '<p style="color:#94a3b8; text-align:center; padding:40px 0;">No pending drafts. Tap "Scan New Deals Now" to fetch opportunities.</p>'}
+        {cards_html or "<p>No posts yet. Tap <strong>+ Generate Deal</strong> or trigger <code>/cron/auto-publish</code>.</p>"}
     </body>
     </html>
     """
-
-
-@app.post("/run-now")
-async def trigger_scan():
-    await run_discovery_and_generation_pipeline()
-    return RedirectResponse(url="/", status_code=303)
-
-@app.get("/test-fb")
-async def create_test_facebook_draft():
-    from datetime import datetime
-    pid = save_product({
-        "external_id": f"test_fb_{int(datetime.utcnow().timestamp())}",
-        "category": "physical",
-        "name": "Facebook Page Connection Test",
-        "description": "Test item to verify direct Facebook Page publishing.",
-        "price": "$29.00",
-        "commission_info": "Test Commission",
-        "affiliate_url": "https://example.com/test-offer",
-        "image_url": "",
-        "score": 9.5,
-    })
-    if pid:
-        save_campaign({
-            "product_id": pid,
-            "platform": "facebook",
-            "hook": "Quick test post",
-            "post_body": "Testing automated Facebook Page publishing from my app.",
-            "first_comment": "Affiliate disclosure: https://example.com/test-offer",
-            "media_path": "static/test.png",
-            "scheduled_for": datetime.utcnow().isoformat(),
-        })
-    return RedirectResponse(url="/", status_code=303)
-
-@app.post("/approve/{campaign_id}")
-async def approve_and_publish(campaign_id: int, post_body: str = Form(...)):
-    update_campaign_status(campaign_id, "APPROVED", post_body)
-
-    approved_list = get_campaigns("APPROVED")
-    target = next((c for c in approved_list if c["id"] == campaign_id), None)
-    if target:
-        success = await publish_to_social(target)
-        if success:
-            update_campaign_status(campaign_id, "PUBLISHED")
-
-    return RedirectResponse(url="/", status_code=303)
-
-
-@app.post("/reject/{campaign_id}")
-async def reject_campaign(campaign_id: int):
-    update_campaign_status(campaign_id, "REJECTED")
-    return RedirectResponse(url="/", status_code=303)
