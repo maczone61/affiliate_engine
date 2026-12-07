@@ -1,13 +1,12 @@
 import os
 import sqlite3
 from datetime import datetime
-from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from google import genai
 
-from publisher import publish_post
+from publisher import publish_to_social
 
 app = FastAPI(title="Affiliate Engine")
 
@@ -17,7 +16,7 @@ CRON_SECRET = os.getenv("CRON_SECRET", "changeme123")
 AFFILIATE_TAG = os.getenv("AFFILIATE_TAG", "bestdeal-20")
 NICHE_TOPIC = os.getenv(
     "NICHE_TOPIC",
-    "trending budget tech gadgets and home essentials under $50"
+    "trending budget tech gadgets and home essentials under $50",
 )
 
 client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
@@ -56,15 +55,15 @@ def startup_event():
 
 def generate_deal_with_gemini() -> dict:
     """Generates a ready-to-publish Facebook deal post using Gemini."""
+    fallback_url = f"https://www.amazon.com/s?k=best+tech+deals&tag={AFFILIATE_TAG}"
     fallback = {
         "title": "Top Daily Tech & Home Value Pick",
         "content": (
             "Looking for a smart everyday upgrade without overspending? "
             "Check out today's top-rated value pick that saves time and money.\n\n"
-            f"Grab the deal here: https://www.amazon.com/s?k=best+tech+deals&tag={AFFILIATE_TAG}\n\n"
             "#BestDeals #SmartShopping #DailyFinds #TechDeals"
         ),
-        "affiliate_url": f"https://www.amazon.com/s?k=best+tech+deals&tag={AFFILIATE_TAG}",
+        "affiliate_url": fallback_url,
         "image_url": "",
     }
 
@@ -73,8 +72,8 @@ def generate_deal_with_gemini() -> dict:
 
     prompt = (
         f"Write an engaging, high-converting Facebook Page post about a specific, popular product category in: {NICHE_TOPIC}. "
-        "Keep it under 120 words, include 2-3 clear bullet benefits, a strong call to action, and 3-4 hashtags. "
-        "Do not use markdown bolding (**). Include this exact link placeholder on its own line: {{LINK}}"
+        "Keep it under 110 words, include 2-3 clear bullet benefits, a strong call to action, and 3-4 hashtags. "
+        "Do not use markdown bolding (**). Do not include raw URLs."
     )
 
     try:
@@ -88,12 +87,10 @@ def generate_deal_with_gemini() -> dict:
 
         search_query = NICHE_TOPIC.replace(" ", "+")
         link = f"https://www.amazon.com/s?k={search_query}&tag={AFFILIATE_TAG}"
-        final_text = text.replace("{{LINK}}", link) if "{{LINK}}" in text else f"{text}\n\nCheck price here: {link}"
-
-        first_line = final_text.splitlines()[0][:60]
+        first_line = text.splitlines()[0][:60]
         return {
             "title": first_line or "Automated Deal Post",
-            "content": final_text,
+            "content": text,
             "affiliate_url": link,
             "image_url": "",
         }
@@ -124,27 +121,32 @@ def save_post(deal: dict, status: str = "PENDING") -> int:
     return post_id
 
 
-def execute_publish(post_id: int) -> dict:
+async def execute_publish(post_id: int) -> dict:
     conn = get_db()
     row = conn.execute("SELECT * FROM posts WHERE id = ?", (post_id,)).fetchone()
     if not row:
         conn.close()
         raise HTTPException(status_code=404, detail="Post not found")
 
-    result = publish_post(
-        message=row["content"],
-        link=row["affiliate_url"],
-        image_url=row["image_url"] or None,
-    )
+    affiliate_url = row["affiliate_url"]
+    campaign = {
+        "platform": "facebook",
+        "product_name": row["title"],
+        "post_body": row["content"],
+        "first_comment": f"Check deal here: {affiliate_url}\nAffiliate link: we may earn a commission.",
+    }
 
-    new_status = "PUBLISHED" if result.get("success") else "FAILED"
+    ok = await publish_to_social(campaign)
+    new_status = "PUBLISHED" if ok else "FAILED"
+    result_text = "Published via publisher.publish_to_social" if ok else "Publish returned False (check Render logs)"
+
     conn.execute(
         "UPDATE posts SET status = ?, publish_result = ? WHERE id = ?",
-        (new_status, str(result), post_id),
+        (new_status, result_text, post_id),
     )
     conn.commit()
     conn.close()
-    return {"post_id": post_id, "status": new_status, "result": result}
+    return {"post_id": post_id, "status": new_status, "result": result_text}
 
 
 @app.get("/health")
@@ -153,15 +155,14 @@ def health():
 
 
 @app.get("/cron/auto-publish")
-def cron_auto_publish(key: str = ""):
+async def cron_auto_publish(key: str = ""):
     """Called automatically by cron-job.org to generate and publish a deal."""
     if not CRON_SECRET or key != CRON_SECRET:
         raise HTTPException(status_code=403, detail="Invalid cron key")
 
     deal = generate_deal_with_gemini()
     post_id = save_post(deal, status="APPROVED")
-    outcome = execute_publish(post_id)
-    return outcome
+    return await execute_publish(post_id)
 
 
 @app.get("/test-fb")
@@ -171,7 +172,6 @@ def test_fb():
         "title": "Test Deal Post",
         "content": (
             "Test deal post from Affiliate Engine!\n\n"
-            f"Check out today's top finds: https://www.amazon.com/?tag={AFFILIATE_TAG}\n\n"
             "#Deals #SmartFinds"
         ),
         "affiliate_url": f"https://www.amazon.com/?tag={AFFILIATE_TAG}",
@@ -189,8 +189,8 @@ def manual_generate():
 
 
 @app.post("/approve/{post_id}")
-def approve_post(post_id: int):
-    execute_publish(post_id)
+async def approve_post(post_id: int):
+    await execute_publish(post_id)
     return RedirectResponse(url="/", status_code=303)
 
 
