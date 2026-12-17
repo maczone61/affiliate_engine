@@ -1,6 +1,7 @@
 import os
 import sqlite3
 from datetime import datetime
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException
@@ -38,6 +39,17 @@ def get_todays_category() -> str:
     return WEEKLY_CATEGORIES[now_dhaka.weekday()]
 
 
+def build_free_image_url(category: str, title: str) -> str:
+    """Creates a free Pollinations.ai lifestyle image URL with no API key required."""
+    clean_topic = category.split(" under ")[0]
+    prompt = (
+        f"clean modern product photography lifestyle shot of {clean_topic}, "
+        f"{title}, bright studio lighting, minimal aesthetic, no text, high resolution"
+    )
+    encoded_prompt = quote(prompt)
+    return f"https://image.pollinations.ai/prompt/{encoded_prompt}?width=1024&height=1024&nologo=true"
+
+
 def get_db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -72,17 +84,18 @@ def startup_event():
 def generate_deal_with_gemini() -> dict:
     """Generates a ready-to-publish Facebook deal post using Gemini."""
     today_category = get_todays_category()
+    fallback_title = f"{today_category.split(' under ')[0]} Pick"
     fallback_query = today_category.replace(" ", "+")
     fallback_url = f"https://www.amazon.com/s?k={fallback_query}&tag={AFFILIATE_TAG}"
     fallback = {
-        "title": f"{today_category.split(' under ')[0]} Pick",
+        "title": fallback_title,
         "content": (
             f"Looking for a smart upgrade in {today_category} without overspending? "
             "Check out today's top-rated value pick that saves time and money.\n\n"
             "#BestDeals #SmartShopping #DailyFinds #DealOfTheDay"
         ),
         "affiliate_url": fallback_url,
-        "image_url": "",
+        "image_url": build_free_image_url(today_category, fallback_title),
     }
 
     if not client:
@@ -107,11 +120,12 @@ def generate_deal_with_gemini() -> dict:
         search_query = f"{today_category} {NICHE_TOPIC}".replace(" ", "+")
         link = f"https://www.amazon.com/s?k={search_query}&tag={AFFILIATE_TAG}"
         first_line = text.splitlines()[0][:60]
+        title = first_line or f"{today_category.split(' under ')[0]} Deal"
         return {
-            "title": first_line or f"{today_category.split(' under ')[0]} Deal",
+            "title": title,
             "content": text,
             "affiliate_url": link,
-            "image_url": "",
+            "image_url": build_free_image_url(today_category, title),
         }
     except Exception as e:
         fallback["content"] += f"\n(Fallback used: {e})"
@@ -152,6 +166,7 @@ async def execute_publish(post_id: int) -> dict:
         "platform": "facebook",
         "product_name": row["title"],
         "post_body": row["content"],
+        "image_url": row["image_url"] or "",
         "first_comment": f"Check deal here: {affiliate_url}\nAffiliate link: we may earn a commission.",
     }
 
@@ -239,7 +254,7 @@ def test_fb():
             "#Deals #SmartFinds"
         ),
         "affiliate_url": f"https://www.amazon.com/?tag={AFFILIATE_TAG}",
-        "image_url": "",
+        "image_url": build_free_image_url(get_todays_category(), "Test Deal Post"),
     }
     save_post(deal, status="PENDING")
     return RedirectResponse(url="/", status_code=303)
@@ -275,12 +290,18 @@ def dashboard():
 
     cards_html = ""
     for r in rows:
+        img_html = (
+            f'<img src="{r["image_url"]}" style="width:100%;max-height:260px;object-fit:cover;border-radius:8px;margin:8px 0;" />'
+            if r["image_url"]
+            else ""
+        )
         cards_html += f"""
         <div style="border:1px solid #ddd;border-radius:10px;padding:14px;margin-bottom:14px;background:#fff;">
             <div style="display:flex;justify-content:space-between;align-items:center;">
                 <strong>#{r['id']} — {r['title']}</strong>
                 <span style="padding:3px 8px;border-radius:6px;background:#eef;font-size:12px;">{r['status']}</span>
             </div>
+            {img_html}
             <pre style="white-space:pre-wrap;font-family:sans-serif;margin:10px 0;">{r['content']}</pre>
             <div style="font-size:12px;color:#555;margin-bottom:8px;">Result: {r['publish_result']}</div>
             <div style="display:flex;gap:8px;">
