@@ -1,6 +1,7 @@
 import os
 import sqlite3
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -19,7 +20,22 @@ NICHE_TOPIC = os.getenv(
     "trending budget tech gadgets and home essentials under $50",
 )
 
+WEEKLY_CATEGORIES = {
+    0: "Desk & Workspace Gadgets under $50",
+    1: "Smart Home & Lighting Essentials under $50",
+    2: "Kitchen & Coffee Upgrades under $50",
+    3: "Phone, Audio & Travel Tech under $50",
+    4: "Home Organization & Cleaning Tools under $50",
+    5: "Fitness, Wellness & Everyday Carry under $50",
+    6: "Car & Outdoor Accessories under $50",
+}
+
 client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
+
+
+def get_todays_category() -> str:
+    now_dhaka = datetime.now(ZoneInfo("Asia/Dhaka"))
+    return WEEKLY_CATEGORIES[now_dhaka.weekday()]
 
 
 def get_db():
@@ -55,13 +71,15 @@ def startup_event():
 
 def generate_deal_with_gemini() -> dict:
     """Generates a ready-to-publish Facebook deal post using Gemini."""
-    fallback_url = f"https://www.amazon.com/s?k=best+tech+deals&tag={AFFILIATE_TAG}"
+    today_category = get_todays_category()
+    fallback_query = today_category.replace(" ", "+")
+    fallback_url = f"https://www.amazon.com/s?k={fallback_query}&tag={AFFILIATE_TAG}"
     fallback = {
-        "title": "Top Daily Tech & Home Value Pick",
+        "title": f"{today_category.split(' under ')[0]} Pick",
         "content": (
-            "Looking for a smart everyday upgrade without overspending? "
+            f"Looking for a smart upgrade in {today_category} without overspending? "
             "Check out today's top-rated value pick that saves time and money.\n\n"
-            "#BestDeals #SmartShopping #DailyFinds #TechDeals"
+            "#BestDeals #SmartShopping #DailyFinds #DealOfTheDay"
         ),
         "affiliate_url": fallback_url,
         "image_url": "",
@@ -71,7 +89,8 @@ def generate_deal_with_gemini() -> dict:
         return fallback
 
     prompt = (
-        f"Write an engaging, high-converting Facebook Page post about a specific, popular product category in: {NICHE_TOPIC}. "
+        f"Write an engaging, high-converting Facebook Page post about ONE specific, popular product "
+        f"in the category: {today_category} (overall store focus: {NICHE_TOPIC}). "
         "Keep it under 110 words, include 2-3 clear bullet benefits, a strong call to action, and 3-4 hashtags. "
         "Do not use markdown bolding (**). Do not include raw URLs."
     )
@@ -85,11 +104,11 @@ def generate_deal_with_gemini() -> dict:
         if not text:
             return fallback
 
-        search_query = NICHE_TOPIC.replace(" ", "+")
+        search_query = f"{today_category} {NICHE_TOPIC}".replace(" ", "+")
         link = f"https://www.amazon.com/s?k={search_query}&tag={AFFILIATE_TAG}"
         first_line = text.splitlines()[0][:60]
         return {
-            "title": first_line or "Automated Deal Post",
+            "title": first_line or f"{today_category.split(' under ')[0]} Deal",
             "content": text,
             "affiliate_url": link,
             "image_url": "",
