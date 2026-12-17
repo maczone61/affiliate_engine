@@ -40,14 +40,16 @@ def get_todays_category() -> str:
 
 
 def build_free_image_url(category: str, title: str) -> str:
-    """Creates a free Pollinations.ai lifestyle image URL with no API key required."""
+    """Creates a sharper Pollinations.ai product photo URL using the Flux model."""
     clean_topic = category.split(" under ")[0]
     prompt = (
-        f"clean modern product photography lifestyle shot of {clean_topic}, "
-        f"{title}, bright studio lighting, minimal aesthetic, no text, high resolution"
+        f"sharp crisp commercial product photography of {clean_topic}, "
+        f"single featured gadget on a clean wooden surface, soft daylight, "
+        f"high detail, 8k, no text, no watermark"
     )
     encoded_prompt = quote(prompt)
-    return f"https://image.pollinations.ai/prompt/{encoded_prompt}?width=1024&height=1024&nologo=true"
+    return f"https://image.pollinations.ai/prompt/{encoded_prompt}?width=768&height=768&model=flux&nologo=true"
+
 
 
 def get_db():
