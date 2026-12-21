@@ -205,7 +205,6 @@ async def execute_publish(post_id: int) -> dict:
 
     caption = f"{campaign['post_body']}\n\n{campaign['first_comment']}"
 
-    print(f"[FB DEBUG] fb_page_id={fb_page_id!r} has_bytes={bool(image_bytes)}")
 
     async with httpx.AsyncClient(timeout=30.0) as client:
         if image_bytes:
