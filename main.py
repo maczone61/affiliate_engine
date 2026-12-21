@@ -197,7 +197,7 @@ async def execute_publish(post_id: int) -> dict:
                 print(f"[FB PHOTO DEBUG] Failed fetching {url}: {exc}")
 
     
-          page_id = os.getenv("FB_PAGE_ID", "").strip()
+              page_id = os.getenv("FB_PAGE_ID", "").strip()
     page_token = os.getenv("FB_PAGE_ACCESS_TOKEN", "").strip()
     caption = f"{campaign['post_body']}\n\n{campaign['first_comment']}"
 
@@ -213,8 +213,8 @@ async def execute_publish(post_id: int) -> dict:
             photo_data = photo_resp.json()
             fb_post_id = photo_data.get("post_id") or photo_data.get("id")
             if photo_resp.status_code == 200 and fb_post_id:
-          conn.close()
-                return {"status": "published", "post_id": post_id, "fb_id": post_fb_id}
+                conn.close()
+                return {"status": "published", "post_id": post_id, "fb_id": fb_post_id}
             print(f"[FB PHOTO WARNING] Upload failed: {photo_data}")
 
         feed_resp = await client.post(
@@ -224,6 +224,7 @@ async def execute_publish(post_id: int) -> dict:
         feed_data = feed_resp.json()
         conn.close()
         return {"status": "published_text_fallback", "post_id": post_id, "fb_response": feed_data}
+
 
 
 
