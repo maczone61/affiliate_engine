@@ -243,7 +243,9 @@ async def cron_auto_publish(key: str = ""):
 
     deal = generate_deal_with_gemini()
     post_id = save_post(deal, status="APPROVED")
-    return await execute_publish(post_id)
+    result = await execute_publish(post_id)
+    return {"status": "ok", "post_id": post_id}
+
 
 
 @app.get("/test-fb")
