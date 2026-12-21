@@ -188,7 +188,7 @@ async def execute_publish(post_id: int) -> dict:
                 content_type = resp.headers.get("content-type", "").lower()
                 if resp.status_code == 200 and content_type.startswith("image/") and resp.content:
                     image_bytes = resp.content
-                                        if "png" in content_type:
+                    if "png" in content_type:
                         image_filename = "deal.png"
                     elif "webp" in content_type:
                         image_filename = "deal.webp"
