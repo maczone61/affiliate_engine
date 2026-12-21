@@ -190,14 +190,13 @@ async def execute_publish(post_id: int) -> dict:
                     image_bytes = resp.content
                     if "png" in content_type:
                         image_filename = "deal.png"
-                    elif "webp" in content_type:
+                                        elif "webp" in content_type:
                         image_filename = "deal.webp"
                     break
             except Exception as exc:
                 print(f"[FB PHOTO DEBUG] Failed fetching {url}: {exc}")
 
-    
-              fb_page_id = os.getenv("FB_PAGE_ID", "").strip()
+    fb_page_id = os.getenv("FB_PAGE_ID", "").strip()
     page_token = os.getenv("FB_PAGE_ACCESS_TOKEN", "").strip()
     caption = f"{campaign['post_body']}\n\n{campaign['first_comment']}"
 
@@ -206,7 +205,7 @@ async def execute_publish(post_id: int) -> dict:
     async with httpx.AsyncClient(timeout=30.0) as client:
         if image_bytes:
             photo_resp = await client.post(
-                f"https://graph.facebook.com/v21.0/{page_id}/photos",
+                f"https://graph.facebook.com/v21.0/{fb_page_id}/photos",
                 data={"caption": caption, "access_token": page_token},
                 files={"source": (image_filename, image_bytes)},
             )
@@ -215,6 +214,7 @@ async def execute_publish(post_id: int) -> dict:
             if photo_resp.status_code == 200 and fb_post_id:
                 conn.close()
                 return {"status": "published", "post_id": post_id, "fb_id": fb_post_id}
+
             print(f"[FB PHOTO WARNING] Upload failed: {photo_data}")
 
         feed_resp = await client.post(
