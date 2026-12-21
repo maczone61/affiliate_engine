@@ -164,25 +164,60 @@ async def execute_publish(post_id: int) -> dict:
         raise HTTPException(status_code=404, detail="Post not found")
 
     affiliate_url = row["affiliate_url"]
+    fallback_image_url = os.getenv("FALLBACK_IMAGE_URL", "").strip()
     campaign = {
         "platform": "facebook",
         "product_name": row["title"],
         "post_body": row["content"],
-        "image_url": row["image_url"] or "",
+        "image_url": row["image_url"] or fallback_image_url,
         "first_comment": f"Check deal here: {affiliate_url}\nAffiliate link: we may earn a commission.",
     }
 
-    ok = await publish_to_social(campaign)
-    new_status = "PUBLISHED" if ok else "FAILED"
-    result_text = "Published via publisher.publish_to_social" if ok else "Publish returned False (check Render logs)"
+    image_bytes = None
+    image_filename = "deal.jpg"
+    candidate_urls = [u for u in [campaign["image_url"], fallback_image_url] if u]
 
-    conn.execute(
-        "UPDATE posts SET status = ?, publish_result = ? WHERE id = ?",
-        (new_status, result_text, post_id),
-    )
-    conn.commit()
-    conn.close()
-    return {"post_id": post_id, "status": new_status, "result": result_text}
+    async with httpx.AsyncClient(timeout=25.0, follow_redirects=True) as client:
+        for url in candidate_urls:
+            try:
+                resp = await client.get(url)
+                content_type = resp.headers.get("content-type", "").lower()
+                if resp.status_code == 200 and content_type.startswith("image/") and resp.content:
+                    image_bytes = resp.content
+                    if "png" in content_type:
+                        image_filename = "deal.png"
+                    elif "webp" in content_type:
+                        image_filename = "deal.webp"
+                    break
+            except Exception as exc:
+                print(f"[FB PHOTO DEBUG] Failed fetching {url}: {exc}")
+
+    page_id = os.getenv("FB_PAGE_ID", "").strip()
+    page_token = os.getenv("FB_PAGE_ACCESS_TOKEN", "").strip()
+    caption = f"{campaign['post_body']}\n\n{campaign['first_comment']}"
+
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        if image_bytes:
+            photo_resp = await client.post(
+                f"https://graph.facebook.com/v21.0/{page_id}/photos",
+                data={"caption": caption, "access_token": page_token},
+                files={"source": (image_filename, image_bytes)},
+            )
+            photo_data = photo_resp.json()
+            if photo_resp.status_code == 200 and photo_data.get("post_id" or "id"):
+                post_fb_id = photo_data.get("post_id") or photo_data.get("id")
+                conn.close()
+                return {"status": "published", "post_id": post_id, "fb_id": post_fb_id}
+            print(f"[FB PHOTO WARNING] Upload failed: {photo_data}")
+
+        feed_resp = await client.post(
+            f"https://graph.facebook.com/v21.0/{page_id}/feed",
+            data={"message": caption, "access_token": page_token},
+        )
+        feed_data = feed_resp.json()
+        conn.close()
+        return {"status": "published_text_fallback", "post_id": post_id, "fb_response": feed_data}
+
 
 
 @app.get("/health")
