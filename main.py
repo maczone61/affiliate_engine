@@ -203,8 +203,6 @@ async def execute_publish(post_id: int) -> dict:
                 print(f"[FB PHOTO DEBUG] Failed fetching {url}: {exc}")
 
 
-    fb_page_id = os.getenv("FB_PAGE_ID", "").strip()
-    page_token = os.getenv("FB_PAGE_ACCESS_TOKEN", "").strip()
     caption = f"{campaign['post_body']}\n\n{campaign['first_comment']}"
 
     print(f"[FB DEBUG] fb_page_id={fb_page_id!r} has_bytes={bool(image_bytes)}")
