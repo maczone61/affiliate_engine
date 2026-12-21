@@ -178,7 +178,8 @@ async def execute_publish(post_id: int) -> dict:
     image_bytes = None
     image_filename = "deal.jpg"
     candidate_urls = [u for u in [campaign["image_url"], fallback_image_url] if u]
-    print(f"[FB DEBUG] page_id={page_id!r} has_bytes={bool(image_bytes)} urls={candidate_urls}")
+    print(f"[FB DEBUG] fb_page_id={fb_page_id!r} has_bytes={bool(image_bytes)} urls={candidate_urls}")
+
 
 
     async with httpx.AsyncClient(timeout=25.0, follow_redirects=True) as client:
