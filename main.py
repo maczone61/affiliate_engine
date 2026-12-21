@@ -190,7 +190,7 @@ async def execute_publish(post_id: int) -> dict:
                     image_bytes = resp.content
                     if "png" in content_type:
                         image_filename = "deal.png"
-                                        elif "webp" in content_type:
+                        elif "webp" in content_type:
                         image_filename = "deal.webp"
                     break
             except Exception as exc:
