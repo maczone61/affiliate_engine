@@ -1,18 +1,16 @@
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 import os
-import httpx
-
 import sqlite3
-from datetime import datetime
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from google import genai
+import httpx
 
-from publisher import publish_to_social
-
-app = FastAPI(title="Affiliate Engine")
+from publisher import publish_to_social  # noqa: F401
 
 DB_PATH = os.getenv("DB_PATH", "affiliate_engine.db")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
@@ -33,7 +31,7 @@ WEEKLY_CATEGORIES = {
     6: "Car & Outdoor Accessories under $50",
 }
 
-client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
+genai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
 
 def get_todays_category() -> str:
@@ -50,8 +48,10 @@ def build_free_image_url(category: str, title: str) -> str:
         f"high detail, 8k, no text, no watermark"
     )
     encoded_prompt = quote(prompt)
-    return f"https://image.pollinations.ai/prompt/{encoded_prompt}?width=768&height=768&model=flux&nologo=true"
-
+    return (
+        f"https://image.pollinations.ai/prompt/{encoded_prompt}"
+        "?width=768&height=768&model=flux&nologo=true"
+    )
 
 
 def get_db():
@@ -80,9 +80,13 @@ def init_db():
     conn.close()
 
 
-@app.on_event("startup")
-def startup_event():
+@asynccontextmanager
+async def lifespan(app: FastAPI):
     init_db()
+    yield
+
+
+app = FastAPI(title="Affiliate Engine", lifespan=lifespan)
 
 
 def generate_deal_with_gemini() -> dict:
@@ -102,7 +106,7 @@ def generate_deal_with_gemini() -> dict:
         "image_url": build_free_image_url(today_category, fallback_title),
     }
 
-    if not client:
+    if not genai_client:
         return fallback
 
     prompt = (
@@ -113,7 +117,7 @@ def generate_deal_with_gemini() -> dict:
     )
 
     try:
-        response = client.models.generate_content(
+        response = genai_client.models.generate_content(
             model="gemini-3.5-flash-lite",
             contents=prompt,
         )
@@ -131,8 +135,8 @@ def generate_deal_with_gemini() -> dict:
             "affiliate_url": link,
             "image_url": build_free_image_url(today_category, title),
         }
-    except Exception as e:
-        fallback["content"] += f"\n(Fallback used: {e})"
+    except Exception as exc:
+        fallback["content"] += f"\n(Fallback used: {exc})"
         return fallback
 
 
@@ -149,7 +153,7 @@ def save_post(deal: dict, status: str = "PENDING") -> int:
             deal["affiliate_url"],
             deal.get("image_url", ""),
             status,
-            datetime.utcnow().isoformat(),
+            datetime.now(timezone.utc).isoformat(),
         ),
     )
     post_id = cur.lastrowid
@@ -160,81 +164,131 @@ def save_post(deal: dict, status: str = "PENDING") -> int:
 
 async def execute_publish(post_id: int) -> dict:
     conn = get_db()
-    row = conn.execute("SELECT * FROM posts WHERE id = ?", (post_id,)).fetchone()
-    if not row:
-        conn.close()
-        raise HTTPException(status_code=404, detail="Post not found")
+    try:
+        row = conn.execute("SELECT * FROM posts WHERE id = ?", (post_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Post not found")
 
-    affiliate_url = row["affiliate_url"]
-    fallback_image_url = os.getenv("FALLBACK_IMAGE_URL", "").strip()
-    campaign = {
-        "platform": "facebook",
-        "product_name": row["title"],
-        "post_body": row["content"],
-        "image_url": row["image_url"] or fallback_image_url,
-        "first_comment": f"Check deal here: {affiliate_url}\nAffiliate link: we may earn a commission.",
-    }
+        affiliate_url = row["affiliate_url"]
+        fallback_image_url = os.getenv("FALLBACK_IMAGE_URL", "").strip()
+        campaign = {
+            "platform": "facebook",
+            "product_name": row["title"],
+            "post_body": row["content"],
+            "image_url": row["image_url"] or fallback_image_url,
+            "first_comment": (
+                f"Check deal here: {affiliate_url}\n"
+                "Affiliate link: we may earn a commission."
+            ),
+        }
 
-    image_bytes = None
-    image_filename = "deal.jpg"
-    candidate_urls = [u for u in [campaign["image_url"], fallback_image_url] if u]
-    fb_page_id = os.getenv("FB_PAGE_ID", "").strip()
-    page_token = os.getenv("FB_PAGE_ACCESS_TOKEN", "").strip()
-    print(f"[FB DEBUG] fb_page_id={fb_page_id!r} has_bytes={bool(image_bytes)} urls={candidate_urls}")
+        candidate_urls = [u for u in [campaign["image_url"], fallback_image_url] if u]
+        fb_page_id = os.getenv("FB_PAGE_ID", "").strip()
+        page_token = os.getenv("FB_PAGE_ACCESS_TOKEN", "").strip()
 
+        image_bytes = None
+        image_filename = "deal.jpg"
 
+        async with httpx.AsyncClient(timeout=25.0, follow_redirects=True) as http_client:
+            for url in candidate_urls:
+                try:
+                    resp = await http_client.get(url)
+                    content_type = resp.headers.get("content-type", "").lower()
+                    if (
+                        resp.status_code == 200
+                        and content_type.startswith("image/")
+                        and resp.content
+                    ):
+                        image_bytes = resp.content
+                        if "png" in content_type:
+                            image_filename = "deal.png"
+                        elif "webp" in content_type:
+                            image_filename = "deal.webp"
+                        else:
+                            image_filename = "deal.jpg"
+                        break
+                except Exception as exc:
+                    print(f"[FB PHOTO DEBUG] Failed fetching {url}: {exc}")
 
-
-    async with httpx.AsyncClient(timeout=25.0, follow_redirects=True) as client:
-        for url in candidate_urls:
-            try:
-                resp = await client.get(url)
-                content_type = resp.headers.get("content-type", "").lower()
-                if resp.status_code == 200 and content_type.startswith("image/") and resp.content:
-                    image_bytes = resp.content
-                    if "png" in content_type:
-                        image_filename = "deal.png"
-                    elif "webp" in content_type:
-                        image_filename = "deal.webp"
-                    else:
-                        image_filename = "deal.jpg"
-                    break
-            except Exception as exc:
-                print(f"[FB PHOTO DEBUG] Failed fetching {url}: {exc}")
-
-
-    caption = f"{campaign['post_body']}\n\n{campaign['first_comment']}"
-
-
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        if image_bytes:
-            photo_resp = await client.post(
-                f"https://graph.facebook.com/v21.0/{fb_page_id}/photos",
-                data={"caption": caption, "access_token": page_token},
-                files={"source": (image_filename, image_bytes)},
-            )
-            photo_data = photo_resp.json()
-            fb_post_id = photo_data.get("post_id") or photo_data.get("id")
-            if photo_resp.status_code == 200 and fb_post_id:
-                conn.close()
-                return {"status": "published", "post_id": post_id, "fb_id": fb_post_id}
-
-            print(f"[FB PHOTO WARNING] Upload failed: {photo_data}")
-
-        feed_resp = await client.post(
-            f"https://graph.facebook.com/v21.0/{page_id}/feed",
-            data={"message": caption, "access_token": page_token},
+        print(
+            f"[FB DEBUG] fb_page_id={fb_page_id!r} "
+            f"has_token={bool(page_token)} "
+            f"has_bytes={bool(image_bytes)} "
+            f"urls={candidate_urls}"
         )
-        feed_data = feed_resp.json()
+
+        if not fb_page_id or not page_token:
+            result = {
+                "status": "error",
+                "post_id": post_id,
+                "detail": "Missing FB_PAGE_ID or FB_PAGE_ACCESS_TOKEN",
+            }
+            conn.execute(
+                "UPDATE posts SET status = ?, publish_result = ? WHERE id = ?",
+                ("FAILED", str(result), post_id),
+            )
+            conn.commit()
+            return result
+
+        caption = f"{campaign['post_body']}\n\n{campaign['first_comment']}"
+
+        async with httpx.AsyncClient(timeout=30.0) as http_client:
+            if image_bytes:
+                photo_resp = await http_client.post(
+                    f"https://graph.facebook.com/v21.0/{fb_page_id}/photos",
+                    data={"caption": caption, "access_token": page_token},
+                    files={"source": (image_filename, image_bytes)},
+                )
+                try:
+                    photo_data = photo_resp.json()
+                except ValueError:
+                    photo_data = {"raw": photo_resp.text}
+
+                fb_post_id = photo_data.get("post_id") or photo_data.get("id")
+                if photo_resp.status_code == 200 and fb_post_id:
+                    result = {
+                        "status": "published",
+                        "post_id": post_id,
+                        "fb_id": fb_post_id,
+                    }
+                    conn.execute(
+                        "UPDATE posts SET status = ?, publish_result = ? WHERE id = ?",
+                        ("PUBLISHED", str(result), post_id),
+                    )
+                    conn.commit()
+                    return result
+
+                print(f"[FB PHOTO WARNING] Upload failed: {photo_data}")
+
+            feed_resp = await http_client.post(
+                f"https://graph.facebook.com/v21.0/{fb_page_id}/feed",
+                data={"message": caption, "access_token": page_token},
+            )
+            try:
+                feed_data = feed_resp.json()
+            except ValueError:
+                feed_data = {"raw": feed_resp.text}
+
+            fb_feed_id = feed_data.get("id")
+            new_status = "PUBLISHED" if feed_resp.status_code == 200 and fb_feed_id else "FAILED"
+            result = {
+                "status": "published_text_fallback" if new_status == "PUBLISHED" else "error",
+                "post_id": post_id,
+                "fb_response": feed_data,
+            }
+            conn.execute(
+                "UPDATE posts SET status = ?, publish_result = ? WHERE id = ?",
+                (new_status, str(result), post_id),
+            )
+            conn.commit()
+            return result
+    finally:
         conn.close()
-        return {"status": "published_text_fallback", "post_id": post_id, "fb_response": feed_data}
-
-
 
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "time": datetime.utcnow().isoformat()}
+    return {"status": "ok", "time": datetime.now(timezone.utc).isoformat()}
 
 
 @app.get("/privacy", response_class=HTMLResponse)
@@ -291,8 +345,7 @@ async def cron_auto_publish(key: str = ""):
     deal = generate_deal_with_gemini()
     post_id = save_post(deal, status="APPROVED")
     result = await execute_publish(post_id)
-    return {"status": "ok", "post_id": post_id}
-
+    return {"status": "ok", "post_id": post_id, "publish": result}
 
 
 @app.get("/test-fb")
