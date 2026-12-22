@@ -41,23 +41,28 @@ def get_todays_category() -> str:
 
 def build_free_image_url(category: str, title: str) -> str:
     """Creates a sharper Pollinations.ai product photo URL using the Flux model."""
-    clean_topic = category.split(" under ")[0]
+    clean_topic = category.split(" under ")[0].strip()
+    clean_title = " ".join(title.split())[:80].strip()
+    subject = f"{clean_title} ({clean_topic})" if clean_title else clean_topic
+
     prompt = (
-        f"sharp crisp commercial product photography of {clean_topic}, "
-        f"single featured gadget on a clean wooden surface, soft daylight, "
-        f"high detail, 8k, no text, no watermark"
+        f"commercial studio product photograph of {subject}, "
+        "single item centered on a light oak table, crisp focus, "
+        "soft natural window light, realistic texture, "
+        "no text, no logos, no watermark, no collage"
     )
-    encoded_prompt = quote(prompt)
+    encoded_prompt = quote(prompt, safe="")
     return (
         f"https://image.pollinations.ai/prompt/{encoded_prompt}"
-        "?width=768&height=768&model=flux&nologo=true"
+        "?width=1024&height=1024&model=flux&nologo=true&enhance=true"
     )
 
 
 def get_db():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=15.0)
     conn.row_factory = sqlite3.Row
     return conn
+
 
 
 def init_db():
