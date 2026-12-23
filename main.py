@@ -33,8 +33,6 @@ WEEKLY_CATEGORIES = {
 }
 
 genai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
-
-
 def get_todays_category() -> str:
     now_dhaka = datetime.now(ZoneInfo("Asia/Dhaka"))
     return WEEKLY_CATEGORIES[now_dhaka.weekday()]
