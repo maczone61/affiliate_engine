@@ -345,12 +345,24 @@ def data_deletion():
 async def cron_auto_publish(key: str = ""):
     """Called automatically by cron-job.org to generate and publish a deal."""
     if not CRON_SECRET or key != CRON_SECRET:
-        raise HTTPException(status_code=403, detail="Invalid cron key")
+        return JSONResponse(status_code=403, content={"ok": False, "err": "bad_key"})
 
-    deal = generate_deal_with_gemini()
-    post_id = save_post(deal, status="APPROVED")
-    result = await execute_publish(post_id)
-    return {"status": "ok", "post_id": post_id, "publish": result}
+    try:
+        deal = generate_deal_with_gemini()
+        post_id = save_post(deal, status="APPROVED")
+        result = await execute_publish(post_id)
+        status = result.get("status") if isinstance(result, dict) else str(result)
+        return JSONResponse(
+            content={"ok": True, "id": post_id, "st": str(status)[:40]},
+            headers={"Cache-Control": "no-store"},
+        )
+    except Exception as exc:
+        return JSONResponse(
+            status_code=500,
+            content={"ok": False, "err": type(exc).__name__},
+            headers={"Cache-Control": "no-store"},
+        )
+
 
 
 @app.get("/test-fb")
