@@ -40,7 +40,7 @@ def get_todays_category() -> str:
     return WEEKLY_CATEGORIES[now_dhaka.weekday()]
 
 
- def build_free_image_url(category: str, title: str) -> str:
+def build_free_image_url(category: str, title: str) -> str:
     clean_topic = category.split(" under ")[0].strip()
     clean_title = " ".join(title.split())[:80].strip()
     subject = f"{clean_title} ({clean_topic})" if clean_title else clean_topic
