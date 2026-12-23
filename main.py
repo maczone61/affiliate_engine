@@ -2,7 +2,8 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import os
 import sqlite3
-from urllib.parse import quote
+from urllib.parse import quote, quote_plus
+
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException
@@ -39,16 +40,14 @@ def get_todays_category() -> str:
     return WEEKLY_CATEGORIES[now_dhaka.weekday()]
 
 
-def build_free_image_url(category: str, title: str) -> str:
-    """Creates a sharper Pollinations.ai product photo URL using the Flux model."""
+ def build_free_image_url(category: str, title: str) -> str:
     clean_topic = category.split(" under ")[0].strip()
     clean_title = " ".join(title.split())[:80].strip()
     subject = f"{clean_title} ({clean_topic})" if clean_title else clean_topic
-
     prompt = (
         f"commercial studio product photograph of {subject}, "
-        "single item centered on a light oak table, crisp focus, "
-        "soft natural window light, realistic texture, "
+        "single item centered on a light oak table, f/8 deep depth of field, "
+        "sharp background, crisp focus, soft natural window light, "
         "no text, no logos, no watermark, no collage"
     )
     encoded_prompt = quote(prompt, safe="")
@@ -56,6 +55,7 @@ def build_free_image_url(category: str, title: str) -> str:
         f"https://image.pollinations.ai/prompt/{encoded_prompt}"
         "?width=1024&height=1024&model=flux&nologo=true&enhance=true"
     )
+
 
 
 def get_db():
@@ -98,8 +98,9 @@ def generate_deal_with_gemini() -> dict:
     """Generates a ready-to-publish Facebook deal post using Gemini."""
     today_category = get_todays_category()
     fallback_title = f"{today_category.split(' under ')[0]} Pick"
-    fallback_query = today_category.replace(" ", "+")
+    fallback_query = quote_plus(today_category)
     fallback_url = f"https://www.amazon.com/s?k={fallback_query}&tag={AFFILIATE_TAG}"
+
     fallback = {
         "title": fallback_title,
         "content": (
@@ -130,8 +131,9 @@ def generate_deal_with_gemini() -> dict:
         if not text:
             return fallback
 
-        search_query = f"{today_category} {NICHE_TOPIC}".replace(" ", "+")
+        search_query = quote_plus(today_category)
         link = f"https://www.amazon.com/s?k={search_query}&tag={AFFILIATE_TAG}"
+
         first_line = text.splitlines()[0][:60]
         title = first_line or f"{today_category.split(' under ')[0]} Deal"
         return {
