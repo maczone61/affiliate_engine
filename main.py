@@ -5,8 +5,8 @@ import sqlite3
 from urllib.parse import quote, quote_plus
 
 from zoneinfo import ZoneInfo
-
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse
 from fastapi.responses import HTMLResponse, RedirectResponse
 from google import genai
 import httpx
