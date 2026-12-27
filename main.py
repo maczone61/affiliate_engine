@@ -2,12 +2,11 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import os
 import sqlite3
-from urllib.parse import quote, quote_plus
-
+from urllib.parse import quote_plus
 from zoneinfo import ZoneInfo
+
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import JSONResponse
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from google import genai
 import httpx
 
@@ -32,33 +31,50 @@ WEEKLY_CATEGORIES = {
     6: "Car & Outdoor Accessories under $50",
 }
 
+GITHUB_RAW_BASE = (
+    "https://raw.githubusercontent.com/maczone61/affiliate_engine/refs/heads/main"
+)
+
+CATEGORY_IMAGES = {
+    "desk": f"{GITHUB_RAW_BASE}/assets/desk.jpg",
+    "workspace": f"{GITHUB_RAW_BASE}/assets/desk.jpg",
+    "smart home": f"{GITHUB_RAW_BASE}/assets/smart-home.jpg",
+    "lighting": f"{GITHUB_RAW_BASE}/assets/smart-home.jpg",
+    "kitchen": f"{GITHUB_RAW_BASE}/assets/coffee.jpg",
+    "coffee": f"{GITHUB_RAW_BASE}/assets/coffee.jpg",
+    "phone": f"{GITHUB_RAW_BASE}/assets/phone-travel.jpg",
+    "audio": f"{GITHUB_RAW_BASE}/assets/phone-travel.jpg",
+    "travel": f"{GITHUB_RAW_BASE}/assets/phone-travel.jpg",
+    "organization": f"{GITHUB_RAW_BASE}/assets/organization.jpg",
+    "cleaning": f"{GITHUB_RAW_BASE}/assets/organization.jpg",
+    "fitness": f"{GITHUB_RAW_BASE}/assets/fitness.jpg",
+    "wellness": f"{GITHUB_RAW_BASE}/assets/fitness.jpg",
+    "car": f"{GITHUB_RAW_BASE}/assets/car-outdoor.jpg",
+    "outdoor": f"{GITHUB_RAW_BASE}/assets/car-outdoor.jpg",
+}
+
+DEFAULT_REPO_IMAGE = f"{GITHUB_RAW_BASE}/assets/default.jpg"
+
 genai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
+
+
 def get_todays_category() -> str:
     now_dhaka = datetime.now(ZoneInfo("Asia/Dhaka"))
     return WEEKLY_CATEGORIES[now_dhaka.weekday()]
 
 
-def build_free_image_url(category: str, title: str) -> str:
-    clean_topic = (category or "product").split(" under ")[0].strip()
-    prompt = (
-        f"clean white studio product photo of {clean_topic}, "
-        "full object clearly visible, centered, bright even lighting, "
-        "sharp focus, no text, no logos, no watermark, no collage"
-    )
-    encoded_prompt = quote(prompt, safe="")
-    return (
-        f"https://image.pollinations.ai/prompt/{encoded_prompt}"
-        "?width=1024&height=1024&model=flux&nologo=true"
-    )
-
-
+def get_repo_image_url(category: str) -> str:
+    text = (category or "").lower()
+    for key, url in CATEGORY_IMAGES.items():
+        if key in text:
+            return url
+    return DEFAULT_REPO_IMAGE
 
 
 def get_db():
     conn = sqlite3.connect(DB_PATH, timeout=15.0)
     conn.row_factory = sqlite3.Row
     return conn
-
 
 
 def init_db():
@@ -105,7 +121,7 @@ def generate_deal_with_gemini() -> dict:
             "#BestDeals #SmartShopping #DailyFinds #DealOfTheDay"
         ),
         "affiliate_url": fallback_url,
-        "image_url": build_free_image_url(today_category, fallback_title),
+        "image_url": get_repo_image_url(today_category),
     }
 
     if not genai_client:
@@ -136,7 +152,7 @@ def generate_deal_with_gemini() -> dict:
             "title": title,
             "content": text,
             "affiliate_url": link,
-            "image_url": build_free_image_url(today_category, title),
+            "image_url": get_repo_image_url(today_category),
         }
     except Exception as exc:
         fallback["content"] += f"\n(Fallback used: {exc})"
@@ -173,7 +189,7 @@ async def execute_publish(post_id: int) -> dict:
             raise HTTPException(status_code=404, detail="Post not found")
 
         affiliate_url = row["affiliate_url"]
-        fallback_image_url = os.getenv("FALLBACK_IMAGE_URL", "").strip()
+        fallback_image_url = os.getenv("FALLBACK_IMAGE_URL", "").strip() or DEFAULT_REPO_IMAGE
         campaign = {
             "platform": "facebook",
             "product_name": row["title"],
@@ -185,7 +201,11 @@ async def execute_publish(post_id: int) -> dict:
             ),
         }
 
-        candidate_urls = [u for u in [campaign["image_url"], fallback_image_url] if u]
+        candidate_urls = []
+        for u in [campaign["image_url"], fallback_image_url, DEFAULT_REPO_IMAGE]:
+            if u and u not in candidate_urls:
+                candidate_urls.append(u)
+
         fb_page_id = os.getenv("FB_PAGE_ID", "").strip()
         page_token = os.getenv("FB_PAGE_ACCESS_TOKEN", "").strip()
 
@@ -362,7 +382,6 @@ async def cron_auto_publish(key: str = ""):
         )
 
 
-
 @app.get("/test-fb")
 def test_fb():
     """Creates a sample test post in PENDING status for quick dashboard testing."""
@@ -373,7 +392,7 @@ def test_fb():
             "#Deals #SmartFinds"
         ),
         "affiliate_url": f"https://www.amazon.com/?tag={AFFILIATE_TAG}",
-        "image_url": build_free_image_url(get_todays_category(), "Test Deal Post"),
+        "image_url": get_repo_image_url(get_todays_category()),
     }
     save_post(deal, status="PENDING")
     return RedirectResponse(url="/", status_code=303)
