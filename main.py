@@ -44,14 +44,13 @@ def build_free_image_url(category: str, title: str) -> str:
     subject = f"{clean_title} ({clean_topic})" if clean_title else clean_topic
     prompt = (
         f"commercial studio product photograph of {subject}, "
-        "single item centered on a light oak table, f/8 deep depth of field, "
-        "sharp background, crisp focus, soft natural window light, "
+        "single item centered on a light oak table,  "
         "no text, no logos, no watermark, no collage"
     )
     encoded_prompt = quote(prompt, safe="")
     return (
         f"https://image.pollinations.ai/prompt/{encoded_prompt}"
-        "?width=1024&height=1024&model=flux&nologo=true&enhance=true"
+        "?width=1024&height=1024&model=flux&nologo=true"
     )
 
 
