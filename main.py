@@ -39,19 +39,18 @@ def get_todays_category() -> str:
 
 
 def build_free_image_url(category: str, title: str) -> str:
-    clean_topic = category.split(" under ")[0].strip()
-    clean_title = " ".join(title.split())[:80].strip()
-    subject = f"{clean_title} ({clean_topic})" if clean_title else clean_topic
+    clean_topic = (category or "product").split(" under ")[0].strip()
     prompt = (
-        f"commercial studio product photograph of {subject}, "
-        "single item centered on a light oak table,  "
-        "no text, no logos, no watermark, no collage"
+        f"clean white studio product photo of {clean_topic}, "
+        "full object clearly visible, centered, bright even lighting, "
+        "sharp focus, no text, no logos, no watermark, no collage"
     )
     encoded_prompt = quote(prompt, safe="")
     return (
         f"https://image.pollinations.ai/prompt/{encoded_prompt}"
         "?width=1024&height=1024&model=flux&nologo=true"
     )
+
 
 
 
