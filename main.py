@@ -36,24 +36,24 @@ GITHUB_RAW_BASE = (
 )
 
 CATEGORY_IMAGES = {
-    "desk": f"{GITHUB_RAW_BASE}/assets/desk.jpg",
-    "workspace": f"{GITHUB_RAW_BASE}/assets/desk.jpg",
-    "smart home": f"{GITHUB_RAW_BASE}/assets/smart-home.jpg",
-    "lighting": f"{GITHUB_RAW_BASE}/assets/smart-home.jpg",
-    "kitchen": f"{GITHUB_RAW_BASE}/assets/coffee.jpg",
-    "coffee": f"{GITHUB_RAW_BASE}/assets/coffee.jpg",
-    "phone": f"{GITHUB_RAW_BASE}/assets/phone-travel.jpg",
-    "audio": f"{GITHUB_RAW_BASE}/assets/phone-travel.jpg",
-    "travel": f"{GITHUB_RAW_BASE}/assets/phone-travel.jpg",
-    "organization": f"{GITHUB_RAW_BASE}/assets/organization.jpg",
-    "cleaning": f"{GITHUB_RAW_BASE}/assets/organization.jpg",
-    "fitness": f"{GITHUB_RAW_BASE}/assets/fitness.jpg",
-    "wellness": f"{GITHUB_RAW_BASE}/assets/fitness.jpg",
-    "car": f"{GITHUB_RAW_BASE}/assets/car-outdoor.jpg",
-    "outdoor": f"{GITHUB_RAW_BASE}/assets/car-outdoor.jpg",
+    "desk": f"{GITHUB_RAW_BASE}/desk.jpg",
+    "workspace": f"{GITHUB_RAW_BASE}/desk.jpg",
+    "smart home": f"{GITHUB_RAW_BASE}/smart-home.jpg",
+    "lighting": f"{GITHUB_RAW_BASE}/smart-home.jpg",
+    "kitchen": f"{GITHUB_RAW_BASE}/coffee.jpg",
+    "coffee": f"{GITHUB_RAW_BASE}/coffee.jpg",
+    "phone": f"{GITHUB_RAW_BASE}/phone-travel.jpg",
+    "audio": f"{GITHUB_RAW_BASE}/phone-travel.jpg",
+    "travel": f"{GITHUB_RAW_BASE}/phone-travel.jpg",
+    "organization": f"{GITHUB_RAW_BASE}/organization.jpg",
+    "cleaning": f"{GITHUB_RAW_BASE}/organization.jpg",
+    "fitness": f"{GITHUB_RAW_BASE}/fitness.jpg",
+    "wellness": f"{GITHUB_RAW_BASE}/fitness.jpg",
+    "car": f"{GITHUB_RAW_BASE}/car-outdoor.jpg",
+    "outdoor": f"{GITHUB_RAW_BASE}/car-outdoor.jpg",
 }
 
-DEFAULT_REPO_IMAGE = f"{GITHUB_RAW_BASE}/assets/default.jpg"
+DEFAULT_REPO_IMAGE = f"{GITHUB_RAW_BASE}/default.jpg"
 
 genai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
